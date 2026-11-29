@@ -191,13 +191,32 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['displayName', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['displayName', 'email', 'phone', 'district', 'address', 'bikeModel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'displayName', 'email', 'phone', 'district', 'address', 'bikeModel',
+          'preferredCategories', 'preferredBrands', 'recentViewedIds',
+          'createdAt', 'updatedAt'
+        ]) &&
         data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 15)) &&
         (!('district' in data) || (data.district is string && data.district.size() <= 50)) &&
         (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
         (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 60)) &&
+        (!('preferredCategories' in data) || (
+          data.preferredCategories is list &&
+          data.preferredCategories.size() <= 6 &&
+          data.preferredCategories.hasOnly(['engine', 'brake', 'chain', 'lighting', 'suspension', 'tire'])
+        )) &&
+        (!('preferredBrands' in data) || (
+          data.preferredBrands is list &&
+          data.preferredBrands.size() <= 6 &&
+          (data.preferredBrands.size() == 0 || (data.preferredBrands[0] is string && data.preferredBrands[0].size() <= 40))
+        )) &&
+        (!('recentViewedIds' in data) || (
+          data.recentViewedIds is list &&
+          data.recentViewedIds.size() <= 12 &&
+          (data.recentViewedIds.size() == 0 || (data.recentViewedIds[0] is string && data.recentViewedIds[0].size() <= 128))
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -395,7 +414,10 @@ service cloud.firestore {
         isValidUserProfile(incoming()) &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'district', 'address', 'bikeModel', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'phone', 'district', 'address', 'bikeModel',
+          'preferredCategories', 'preferredBrands', 'recentViewedIds', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 

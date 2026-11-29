@@ -47,21 +47,28 @@ import type {
   OrderStatus,
   PaymentMethod,
   Product,
+  ProductCategory,
   ProductFilterOptions,
   RegistrationFormInput,
   Review,
   StockTransfer,
   SupportChat,
   UserProfile,
+  UserTasteProfile,
 } from './types/store';
 import {
   buildWishlistDocId,
   calculateCartTotals,
+  createEmptyTasteProfile,
   filterProducts,
   generateOrderNumber,
   getPathnameForView,
   getWishlistedProducts,
   parseRouteFromPathname,
+  rankProductsByTaste,
+  recordTasteSignal,
+  togglePreferredBrand,
+  togglePreferredCategory,
   toggleWishlistProductIds,
   transferGodownToShop,
 } from './utils/storeLogic';
@@ -130,12 +137,52 @@ export default function App() {
   const [wishlistedIds, setWishlistedIds] = useState<string[]>([]);
   const [authPromptToast, setAuthPromptToast] = useState(false);
 
+  // Personalized User Taste Profile (persisted in localStorage + synced to Firestore /users/{uid})
+  const [tasteProfile, setTasteProfile] = useState<UserTasteProfile>(() => {
+    try {
+      const raw = window.localStorage.getItem('goti_garage_taste_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<UserTasteProfile>;
+        return {
+          ...createEmptyTasteProfile(),
+          ...parsed,
+          preferredCategories: Array.isArray(parsed.preferredCategories)
+            ? parsed.preferredCategories.slice(0, 6)
+            : [],
+          preferredBrands: Array.isArray(parsed.preferredBrands)
+            ? parsed.preferredBrands.slice(0, 6)
+            : [],
+          viewedProductIds: Array.isArray(parsed.viewedProductIds)
+            ? parsed.viewedProductIds.slice(0, 12)
+            : [],
+          recentSearches: Array.isArray(parsed.recentSearches)
+            ? parsed.recentSearches.slice(0, 8)
+            : [],
+        };
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return createEmptyTasteProfile();
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'goti_garage_taste_v1',
+        JSON.stringify(tasteProfile)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [tasteProfile]);
+
   // UI Control State
   const [filters, setFilters] = useState<ProductFilterOptions>({
     searchQuery: '',
     category: 'all',
     bikeBrand: 'সব ব্র্যান্ড',
-    sortBy: 'featured',
+    sortBy: 'personalized',
   });
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
@@ -216,6 +263,20 @@ export default function App() {
         const profSnap = await getDoc(doc(db, 'users', user.uid));
         if (active && profSnap.exists()) {
           const d = profSnap.data();
+          const preferredCategories = Array.isArray(d.preferredCategories)
+            ? (d.preferredCategories.filter((c: unknown) =>
+                ['engine', 'brake', 'chain', 'lighting', 'suspension', 'tire'].includes(
+                  String(c)
+                )
+              ) as ProductCategory[])
+            : [];
+          const preferredBrands = Array.isArray(d.preferredBrands)
+            ? d.preferredBrands.map((b: unknown) => String(b)).slice(0, 6)
+            : [];
+          const recentViewedIds = Array.isArray(d.recentViewedIds)
+            ? d.recentViewedIds.map((id: unknown) => String(id)).slice(0, 12)
+            : [];
+
           setUserProfile({
             uid: user.uid,
             displayName: String(d.displayName || user.displayName || ''),
@@ -224,6 +285,9 @@ export default function App() {
             district: String(d.district || 'ঢাকা'),
             address: String(d.address || ''),
             bikeModel: d.bikeModel ? String(d.bikeModel) : '',
+            preferredCategories,
+            preferredBrands,
+            recentViewedIds,
             createdAt: d.createdAt?.toDate
               ? d.createdAt.toDate().toISOString()
               : new Date().toISOString(),
@@ -231,6 +295,29 @@ export default function App() {
               ? d.updatedAt.toDate().toISOString()
               : new Date().toISOString(),
           });
+
+          // Hydrate cloud-synced taste preferences into active taste engine
+          if (
+            preferredCategories.length > 0 ||
+            preferredBrands.length > 0 ||
+            recentViewedIds.length > 0
+          ) {
+            setTasteProfile((prev) => ({
+              ...prev,
+              preferredCategories:
+                preferredCategories.length > 0
+                  ? preferredCategories
+                  : prev.preferredCategories,
+              preferredBrands:
+                preferredBrands.length > 0 ? preferredBrands : prev.preferredBrands,
+              viewedProductIds:
+                recentViewedIds.length > 0
+                  ? Array.from(
+                      new Set([...recentViewedIds, ...prev.viewedProductIds])
+                    ).slice(0, 12)
+                  : prev.viewedProductIds,
+            }));
+          }
         }
       } catch (err) {
         console.warn('Could not fetch user profile:', err);
@@ -813,6 +900,9 @@ export default function App() {
             district: nextProfile.district,
             address: nextProfile.address,
             bikeModel: nextProfile.bikeModel || '',
+            preferredCategories: tasteProfile.preferredCategories.slice(0, 6),
+            preferredBrands: tasteProfile.preferredBrands.slice(0, 6),
+            recentViewedIds: tasteProfile.viewedProductIds.slice(0, 12),
             updatedAt: serverTimestamp(),
           });
         } else {
@@ -823,6 +913,9 @@ export default function App() {
             district: nextProfile.district,
             address: nextProfile.address,
             bikeModel: nextProfile.bikeModel || '',
+            preferredCategories: tasteProfile.preferredCategories.slice(0, 6),
+            preferredBrands: tasteProfile.preferredBrands.slice(0, 6),
+            recentViewedIds: tasteProfile.viewedProductIds.slice(0, 12),
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -833,6 +926,92 @@ export default function App() {
     }
 
     showToast('আপনার ডেলিভারি প্রোফাইল সংরক্ষিত হয়েছে।');
+  };
+
+  // Sync bounded taste preferences to Firestore for verified logged-in users
+  const persistTasteToCloud = useCallback(
+    async (nextTaste: UserTasteProfile) => {
+      if (!user || !user.emailVerified) return;
+      try {
+        const ref = doc(db, 'users', user.uid);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          await updateDoc(ref, {
+            preferredCategories: nextTaste.preferredCategories.slice(0, 6),
+            preferredBrands: nextTaste.preferredBrands.slice(0, 6),
+            recentViewedIds: nextTaste.viewedProductIds.slice(0, 12),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch {
+        // Non-blocking background sync; local taste profile remains active
+      }
+    },
+    [user]
+  );
+
+  const handleSelectProduct = (product: Product) => {
+    setSelectedProductId(product.id);
+    setTasteProfile((prev) => {
+      const next = recordTasteSignal(prev, { type: 'view', product });
+      void persistTasteToCloud(next);
+      return next;
+    });
+  };
+
+  const handleCategorySelect = (category: ProductCategory | 'all') => {
+    setFilters((prev) => ({ ...prev, category }));
+    if (category !== 'all') {
+      setTasteProfile((prev) =>
+        recordTasteSignal(prev, { type: 'category', category })
+      );
+    }
+  };
+
+  const handleTogglePreferredCategory = (category: ProductCategory) => {
+    setTasteProfile((prev) => {
+      const next = togglePreferredCategory(prev, category);
+      void persistTasteToCloud(next);
+      return next;
+    });
+    setFilters((prev) => ({ ...prev, sortBy: 'personalized' }));
+  };
+
+  const handleTogglePreferredBrand = (brand: string) => {
+    setTasteProfile((prev) => {
+      const next = togglePreferredBrand(prev, brand);
+      void persistTasteToCloud(next);
+      return next;
+    });
+    setFilters((prev) => ({ ...prev, sortBy: 'personalized' }));
+  };
+
+  const handleResetTaste = () => {
+    const empty = createEmptyTasteProfile();
+    setTasteProfile(empty);
+    void persistTasteToCloud(empty);
+    showToast('আপনার রুচি ও পছন্দ রিসেট করা হয়েছে।');
+  };
+
+  const handleHeaderSearchChange = (value: string) => {
+    setFilters((prev) => ({ ...prev, searchQuery: value }));
+  };
+
+  const handleHeaderSearchSubmit = (value: string) => {
+    const trimmed = value.trim();
+    setFilters((prev) => ({ ...prev, searchQuery: value }));
+    if (trimmed.length >= 2) {
+      setTasteProfile((prev) =>
+        recordTasteSignal(prev, { type: 'search', query: trimmed })
+      );
+    }
+    if (activeView !== 'shop' && activeView !== 'account') {
+      navigateToView('shop');
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById('parts-catalog');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }, 60);
   };
 
   // Wishlist Toggle Action (Logged-in Users Only, Persisted to Firestore)
@@ -846,6 +1025,12 @@ export default function App() {
     const { nextIds, added } = toggleWishlistProductIds(wishlistedIds, product.id);
     const wishlistDocId = buildWishlistDocId(user.uid, product.id);
     setWishlistedIds(nextIds);
+
+    if (added) {
+      setTasteProfile((prev) =>
+        recordTasteSignal(prev, { type: 'wishlist', product })
+      );
+    }
 
     if (user.emailVerified) {
       try {
@@ -878,6 +1063,7 @@ export default function App() {
   // Cart Actions (strictly bounded by Shop Stock)
   const handleAddToCart = (product: Product, quantity: number) => {
     if (product.stock <= 0) return;
+    setTasteProfile((prev) => recordTasteSignal(prev, { type: 'cart', product }));
     setCart((prev) => {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
@@ -1006,6 +1192,13 @@ export default function App() {
         if (!bought) return p;
         return { ...p, stock: Math.max(0, p.stock - bought.quantity) };
       })
+    );
+    setTasteProfile((prev) =>
+      cart.reduce(
+        (acc, item) =>
+          recordTasteSignal(acc, { type: 'purchase', product: item.product }),
+        prev
+      )
     );
     setCart([]);
     setTrackedOrderNumber(orderNumber);
@@ -1533,10 +1726,26 @@ export default function App() {
   };
 
   // Derived View State
-  const visibleProducts = useMemo(
-    () => filterProducts(products, filters, reviews),
-    [products, filters, reviews]
-  );
+  const userOrders = useMemo(() => {
+    if (!user) return [];
+    return orders.filter((o) => o.userId === user.uid);
+  }, [orders, user]);
+
+  const rankedVisibleProducts = useMemo(() => {
+    const filtered = filterProducts(products, filters, reviews);
+    const ranked = rankProductsByTaste(filtered, {
+      taste: tasteProfile,
+      reviews,
+      wishlistedIds,
+      userOrders,
+      bikeModel: userProfile?.bikeModel,
+    });
+    if (filters.sortBy === 'personalized') {
+      return ranked;
+    }
+    const byId = new Map(ranked.map((r) => [r.product.id, r]));
+    return filtered.map((p) => byId.get(p.id)!).filter(Boolean);
+  }, [products, filters, reviews, tasteProfile, wishlistedIds, userOrders, userProfile?.bikeModel]);
 
   const selectedProduct = useMemo(
     () => products.find((p) => p.id === selectedProductId) || null,
@@ -1552,11 +1761,6 @@ export default function App() {
     () => getWishlistedProducts(products, wishlistedIds),
     [products, wishlistedIds]
   );
-
-  const userOrders = useMemo(() => {
-    if (!user) return [];
-    return orders.filter((o) => o.userId === user.uid);
-  }, [orders, user]);
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -1622,9 +1826,9 @@ export default function App() {
     );
   }
 
-  // Standard Customer Storefront Shell
+  // Standard Daraz-Style Customer Storefront Shell
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F9FA] text-[#141619]">
+    <div className="min-h-screen flex flex-col bg-[#F5F5F5] text-[#212121]">
       <Header
         activeView={activeView}
         onNavigate={navigateToView}
@@ -1632,20 +1836,30 @@ export default function App() {
         wishlistCount={wishlistedProducts.length}
         onOpenCart={() => setCartOpen(true)}
         user={user}
+        searchQuery={filters.searchQuery}
+        onSearchChange={handleHeaderSearchChange}
+        onSearchSubmit={handleHeaderSearchSubmit}
       />
 
       <main className="flex-1">
         {activeView === 'shop' && (
           <StorefrontView
-            products={visibleProducts}
-            allProductsCount={products.filter((p) => p.isActive).length}
+            rankedProducts={rankedVisibleProducts}
+            allProducts={products}
             reviews={reviews}
             wishlistedIds={wishlistedIds}
             filters={filters}
+            taste={tasteProfile}
+            user={user}
+            userProfile={userProfile}
             onChangeFilters={setFilters}
-            onSelectProduct={(p) => setSelectedProductId(p.id)}
+            onSelectProduct={handleSelectProduct}
             onAddToCart={handleAddToCart}
             onToggleWishlist={(p) => void handleToggleWishlist(p)}
+            onCategorySelect={handleCategorySelect}
+            onTogglePreferredCategory={handleTogglePreferredCategory}
+            onTogglePreferredBrand={handleTogglePreferredBrand}
+            onResetTaste={handleResetTaste}
             onNavigate={navigateToView}
           />
         )}
@@ -1657,7 +1871,7 @@ export default function App() {
             reviews={reviews}
             onSignIn={() => navigateToView('account')}
             onToggleWishlist={(p) => void handleToggleWishlist(p)}
-            onSelectProduct={(p) => setSelectedProductId(p.id)}
+            onSelectProduct={handleSelectProduct}
             onAddToCart={handleAddToCart}
             onBrowseShop={() => navigateToView('shop')}
           />
@@ -1668,6 +1882,13 @@ export default function App() {
             user={user}
             userProfile={userProfile}
             userOrders={userOrders}
+            wishlistedProducts={wishlistedProducts}
+            rankedProducts={rankedVisibleProducts}
+            allProducts={products}
+            reviews={reviews}
+            wishlistedIds={wishlistedIds}
+            filters={filters}
+            taste={tasteProfile}
             isSiteAdmin={isSiteAdmin}
             isGodownAdmin={isGodownAdmin}
             onRegisterWithEmail={handleRegisterWithEmail}
@@ -1681,6 +1902,14 @@ export default function App() {
               setTrackedOrderNumber(orderNum);
               navigateToView('track');
             }}
+            onChangeFilters={setFilters}
+            onSelectProduct={handleSelectProduct}
+            onAddToCart={handleAddToCart}
+            onToggleWishlist={(p) => void handleToggleWishlist(p)}
+            onCategorySelect={handleCategorySelect}
+            onTogglePreferredCategory={handleTogglePreferredCategory}
+            onTogglePreferredBrand={handleTogglePreferredBrand}
+            onResetTaste={handleResetTaste}
             onNavigate={navigateToView}
           />
         )}

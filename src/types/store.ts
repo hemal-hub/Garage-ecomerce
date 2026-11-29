@@ -63,6 +63,22 @@ export interface Product {
   updatedAt: string;
 }
 
+export interface UserTasteProfile {
+  preferredCategories: ProductCategory[];
+  preferredBrands: string[];
+  categoryScores: Partial<Record<ProductCategory, number>>;
+  brandScores: Record<string, number>;
+  viewedProductIds: string[];
+  recentSearches: string[];
+}
+
+export interface RankedProduct {
+  product: Product;
+  score: number;
+  reasonBn: string;
+  discountPercent: number;
+}
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -71,6 +87,9 @@ export interface UserProfile {
   district: string;
   address: string;
   bikeModel?: string;
+  preferredCategories?: ProductCategory[];
+  preferredBrands?: string[];
+  recentViewedIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -176,7 +195,7 @@ export interface ProductFilterOptions {
   searchQuery: string;
   category: ProductCategory | 'all';
   bikeBrand: string;
-  sortBy: 'featured' | 'price_asc' | 'price_desc' | 'rating_desc';
+  sortBy: 'personalized' | 'featured' | 'price_asc' | 'price_desc' | 'rating_desc';
   inStockOnly?: boolean;
 }
 

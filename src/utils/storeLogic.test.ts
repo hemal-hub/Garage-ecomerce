@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import {
   buildWishlistDocId,
   calculateCartTotals,
+  calculateDiscountPercent,
   calculateDualStockSummary,
   calculateProductRating,
+  createEmptyTasteProfile,
   filterProducts,
   formatBDT,
   generateOrderNumber,
@@ -14,7 +16,11 @@ import {
   getWishlistedProducts,
   maskPhone,
   parseRouteFromPathname,
+  rankProductsByTaste,
+  recordTasteSignal,
   toBengaliDigits,
+  togglePreferredBrand,
+  togglePreferredCategory,
   toggleWishlistProductIds,
   transferGodownToShop,
   validateCheckoutForm,
@@ -241,5 +247,40 @@ test('transferGodownToShop conserves total stock and calculateDualStockSummary a
   );
   assert.ok(summary.lowShopStockCount >= 1);
   assert.ok(summary.lowGodownStockCount >= 1);
+});
+
+test('personalized taste engine boosts products matching user bike model, preferred categories, and behavioral views', () => {
+  assert.equal(calculateDiscountPercent(3850, 4400), 13);
+  assert.equal(calculateDiscountPercent(2000, 2000), 0);
+
+  let taste = createEmptyTasteProfile();
+  taste = togglePreferredCategory(taste, 'tire');
+  taste = togglePreferredBrand(taste, 'Suzuki');
+
+  const tireProduct = INITIAL_PRODUCTS.find((p) => p.category === 'tire')!;
+  taste = recordTasteSignal(taste, { type: 'view', product: tireProduct });
+  taste = recordTasteSignal(taste, { type: 'search', query: 'টায়ার' });
+
+  const ranked = rankProductsByTaste(INITIAL_PRODUCTS, {
+    taste,
+    reviews: INITIAL_REVIEWS,
+    bikeModel: 'Suzuki Gixxer SF',
+  });
+
+  assert.equal(ranked[0].product.id, tireProduct.id);
+  assert.ok(ranked[0].score > ranked[ranked.length - 1].score);
+  assert.ok(ranked[0].reasonBn.includes('Suzuki') || ranked[0].reasonBn.includes('টায়ার'));
+
+  // Different user with lighting + Bajaj preference sees lighting first
+  let userBTaste = createEmptyTasteProfile();
+  userBTaste = togglePreferredCategory(userBTaste, 'lighting');
+  userBTaste = togglePreferredBrand(userBTaste, 'Bajaj');
+  const rankedB = rankProductsByTaste(INITIAL_PRODUCTS, {
+    taste: userBTaste,
+    reviews: INITIAL_REVIEWS,
+    bikeModel: 'Bajaj Pulsar N160',
+  });
+  assert.equal(rankedB[0].product.category, 'lighting');
+  assert.notEqual(rankedB[0].product.id, ranked[0].product.id);
 });
 

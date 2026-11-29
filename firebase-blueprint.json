@@ -100,7 +100,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private registered customer delivery profile isolated strictly to the account owner and verified site admins.",
+      "description": "Private registered customer delivery and personalized shopping taste profile isolated strictly to the account owner and verified site admins.",
       "type": "object",
       "properties": {
         "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
@@ -109,6 +109,9 @@
         "district": { "type": "string", "maxLength": 50 },
         "address": { "type": "string", "maxLength": 250 },
         "bikeModel": { "type": "string", "maxLength": 60 },
+        "preferredCategories": { "type": "array", "description": "Up to 6 preferred motorcycle part categories for personalized feed ranking" },
+        "preferredBrands": { "type": "array", "description": "Up to 6 preferred motorcycle brands for personalized feed ranking" },
+        "recentViewedIds": { "type": "array", "description": "Up to 12 recently viewed product IDs" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

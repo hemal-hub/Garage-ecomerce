@@ -4,14 +4,17 @@ import type {
   CartItem,
   CheckoutFormInput,
   DeliveryType,
+  Order,
   OrderStatus,
   PaymentMethod,
   Product,
   ProductCategory,
   ProductFilterOptions,
+  RankedProduct,
   RegistrationFormInput,
   Review,
   StockTransferType,
+  UserTasteProfile,
 } from '../types/store';
 
 const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
@@ -583,5 +586,314 @@ export function calculateDualStockSummary(products: Product[]): {
     lowShopStockCount,
     lowGodownStockCount,
   };
+}
+
+export function createEmptyTasteProfile(): UserTasteProfile {
+  return {
+    preferredCategories: [],
+    preferredBrands: [],
+    categoryScores: {},
+    brandScores: {},
+    viewedProductIds: [],
+    recentSearches: [],
+  };
+}
+
+export function calculateDiscountPercent(
+  price: number,
+  originalPrice?: number
+): number {
+  if (!originalPrice || originalPrice <= price || price <= 0) return 0;
+  return Math.round(((originalPrice - price) / originalPrice) * 100);
+}
+
+const KNOWN_BIKE_BRANDS = [
+  'Yamaha',
+  'Honda',
+  'Suzuki',
+  'Bajaj',
+  'TVS',
+  'Royal Enfield',
+];
+
+export function extractBikeBrandsFromText(text?: string): string[] {
+  if (!text) return [];
+  const lower = text.toLowerCase();
+  return KNOWN_BIKE_BRANDS.filter((b) => lower.includes(b.toLowerCase()));
+}
+
+export function togglePreferredCategory(
+  taste: UserTasteProfile,
+  category: ProductCategory
+): UserTasteProfile {
+  const exists = taste.preferredCategories.includes(category);
+  const preferredCategories = exists
+    ? taste.preferredCategories.filter((c) => c !== category)
+    : [category, ...taste.preferredCategories].slice(0, 6);
+  return {
+    ...taste,
+    preferredCategories,
+  };
+}
+
+export function togglePreferredBrand(
+  taste: UserTasteProfile,
+  brand: string
+): UserTasteProfile {
+  const clean = brand.trim();
+  if (!clean || clean === 'সব ব্র্যান্ড') return taste;
+  const exists = taste.preferredBrands.some(
+    (b) => b.toLowerCase() === clean.toLowerCase()
+  );
+  const preferredBrands = exists
+    ? taste.preferredBrands.filter((b) => b.toLowerCase() !== clean.toLowerCase())
+    : [clean, ...taste.preferredBrands].slice(0, 6);
+  return {
+    ...taste,
+    preferredBrands,
+  };
+}
+
+export function recordTasteSignal(
+  taste: UserTasteProfile,
+  signal:
+    | { type: 'view' | 'wishlist' | 'cart' | 'purchase'; product: Product }
+    | { type: 'category'; category: ProductCategory }
+    | { type: 'search'; query: string }
+): UserTasteProfile {
+  if (signal.type === 'category') {
+    const prev = taste.categoryScores[signal.category] ?? 0;
+    return {
+      ...taste,
+      categoryScores: {
+        ...taste.categoryScores,
+        [signal.category]: Math.min(100, prev + 2),
+      },
+    };
+  }
+
+  if (signal.type === 'search') {
+    const q = signal.query.trim();
+    if (q.length < 2) return taste;
+    const recentSearches = [
+      q,
+      ...taste.recentSearches.filter((s) => s.toLowerCase() !== q.toLowerCase()),
+    ].slice(0, 8);
+    return {
+      ...taste,
+      recentSearches,
+    };
+  }
+
+  const weights = {
+    view: { cat: 3, brand: 2 },
+    wishlist: { cat: 6, brand: 4 },
+    cart: { cat: 8, brand: 5 },
+    purchase: { cat: 12, brand: 8 },
+  }[signal.type];
+
+  const { product } = signal;
+  const nextCategoryScores: Partial<Record<ProductCategory, number>> = {
+    ...taste.categoryScores,
+    [product.category]: Math.min(
+      100,
+      (taste.categoryScores[product.category] ?? 0) + weights.cat
+    ),
+  };
+
+  const nextBrandScores: Record<string, number> = { ...taste.brandScores };
+  const productBrands = new Set<string>([
+    product.brand,
+    ...extractBikeBrandsFromText(product.compatibleBikes.join(' ')),
+  ]);
+  for (const b of productBrands) {
+    nextBrandScores[b] = Math.min(100, (nextBrandScores[b] ?? 0) + weights.brand);
+  }
+
+  const viewedProductIds =
+    signal.type === 'view'
+      ? [
+          product.id,
+          ...taste.viewedProductIds.filter((id) => id !== product.id),
+        ].slice(0, 12)
+      : taste.viewedProductIds;
+
+  return {
+    ...taste,
+    categoryScores: nextCategoryScores,
+    brandScores: nextBrandScores,
+    viewedProductIds,
+  };
+}
+
+export function hasActiveTasteSignals(
+  taste: UserTasteProfile,
+  bikeModel?: string,
+  wishlistedIds: string[] = []
+): boolean {
+  return (
+    taste.preferredCategories.length > 0 ||
+    taste.preferredBrands.length > 0 ||
+    Object.keys(taste.categoryScores).length > 0 ||
+    Object.keys(taste.brandScores).length > 0 ||
+    taste.viewedProductIds.length > 0 ||
+    taste.recentSearches.length > 0 ||
+    Boolean(bikeModel && bikeModel.trim().length > 1) ||
+    wishlistedIds.length > 0
+  );
+}
+
+export function rankProductsByTaste(
+  products: Product[],
+  options: {
+    taste: UserTasteProfile;
+    reviews: Review[];
+    wishlistedIds?: string[];
+    userOrders?: Order[];
+    bikeModel?: string;
+  }
+): RankedProduct[] {
+  const { taste, reviews, wishlistedIds = [], userOrders = [], bikeModel } = options;
+  const bikeBrandsFromProfile = extractBikeBrandsFromText(bikeModel);
+  const allExplicitBrands = Array.from(
+    new Set([...taste.preferredBrands, ...bikeBrandsFromProfile])
+  );
+
+  // Build ordered product category/brand affinity from past orders
+  const orderedProductIds = new Set<string>();
+  const orderedBrands = new Set<string>();
+  for (const ord of userOrders) {
+    for (const item of ord.items) {
+      orderedProductIds.add(item.productId);
+      orderedBrands.add(item.brand.toLowerCase());
+    }
+  }
+
+  const scored: RankedProduct[] = products.map((product, idx) => {
+    let score = 0;
+    let topReason = '';
+    let topReasonWeight = -1;
+
+    const considerReason = (weight: number, label: string) => {
+      if (weight > topReasonWeight) {
+        topReasonWeight = weight;
+        topReason = label;
+      }
+    };
+
+    const discountPercent = calculateDiscountPercent(
+      product.price,
+      product.originalPrice
+    );
+    const rating = calculateProductRating(reviews, product.id);
+    const compatibleText = product.compatibleBikes.join(' ').toLowerCase();
+
+    // 1. Explicit bike model / preferred bike brand match (strongest personal fit)
+    for (const brand of allExplicitBrands) {
+      const bLower = brand.toLowerCase();
+      if (
+        compatibleText.includes(bLower) ||
+        product.brand.toLowerCase().includes(bLower)
+      ) {
+        const boost = bikeBrandsFromProfile.includes(brand) ? 32 : 26;
+        score += boost;
+        considerReason(boost, `আপনার ${brand} বাইকের জন্য উপযুক্ত`);
+        break;
+      }
+    }
+
+    // 2. Explicit preferred category match
+    if (taste.preferredCategories.includes(product.category)) {
+      const boost = 28;
+      score += boost;
+      considerReason(boost, `আপনার পছন্দের ${CATEGORY_LABELS[product.category]}`);
+    }
+
+    // 3. Implicit behavioral category affinity (views, clicks, wishlist, cart, orders)
+    const catAffinity = taste.categoryScores[product.category] ?? 0;
+    if (catAffinity > 0) {
+      const boost = Math.min(30, catAffinity * 1.8);
+      score += boost;
+      considerReason(boost, `আপনার আগ্রহের ${CATEGORY_LABELS[product.category]}`);
+    }
+
+    // 4. Implicit brand affinity
+    let bestBrandAffinity = 0;
+    let bestBrandName = '';
+    for (const [brandKey, val] of Object.entries(taste.brandScores)) {
+      const bLower = brandKey.toLowerCase();
+      if (
+        val > bestBrandAffinity &&
+        (compatibleText.includes(bLower) ||
+          product.brand.toLowerCase().includes(bLower))
+      ) {
+        bestBrandAffinity = val;
+        bestBrandName = brandKey;
+      }
+    }
+    if (bestBrandAffinity > 0) {
+      const boost = Math.min(20, bestBrandAffinity * 1.3);
+      score += boost;
+      considerReason(boost, `${bestBrandName} পার্টসে আপনার আগ্রহ`);
+    }
+
+    // 5. Wishlist signal
+    if (wishlistedIds.includes(product.id)) {
+      score += 14;
+      considerReason(14, 'আপনার পছন্দের তালিকায় আছে');
+    }
+
+    // 6. Recently viewed recency boost
+    const viewIndex = taste.viewedProductIds.indexOf(product.id);
+    if (viewIndex !== -1) {
+      const boost = Math.max(4, 15 - viewIndex);
+      score += boost;
+      considerReason(boost, 'সম্প্রতি আপনি দেখেছেন');
+    }
+
+    // 7. Recent search relevance
+    const searchable = `${product.nameBn} ${product.brand} ${CATEGORY_LABELS[product.category]} ${compatibleText}`.toLowerCase();
+    for (const q of taste.recentSearches) {
+      if (searchable.includes(q.toLowerCase())) {
+        score += 16;
+        considerReason(16, `"${q}" সার্চ অনুযায়ী`);
+        break;
+      }
+    }
+
+    // 8. Past order brand familiarity
+    if (
+      !orderedProductIds.has(product.id) &&
+      orderedBrands.has(product.brand.toLowerCase())
+    ) {
+      score += 10;
+      considerReason(10, 'আপনার পূর্বের অর্ডার অনুযায়ী');
+    }
+
+    // 9. Quality, discount & in-stock baseline
+    score += rating.average * 1.4;
+    score += discountPercent * 0.15;
+    if (product.stock <= 0) {
+      score -= 40;
+    }
+
+    const reasonBn =
+      topReason ||
+      (discountPercent >= 12
+        ? `${toBengaliDigits(discountPercent)}% বিশেষ ছাড়ে জনপ্রিয়`
+        : rating.average >= 4.7
+          ? 'গ্রাহকদের সর্বোচ্চ রেটিংপ্রাপ্ত'
+          : 'গতি গ্যারেজ সেরা বাছাই');
+
+    // Tiny deterministic tie-breaker preserving original order
+    return {
+      product,
+      score: Number((score - idx * 0.001).toFixed(3)),
+      reasonBn,
+      discountPercent,
+    };
+  });
+
+  return scored.sort((a, b) => b.score - a.score);
 }
 
