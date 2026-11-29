@@ -1,0 +1,447 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'dark24dark24dark@gmail.com';
+    }
+
+    function hasAdminRecord() {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function getAdminRole() {
+      return get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role;
+    }
+
+    function isSiteAdmin() {
+      return isBootstrappedAdmin() || (
+        hasAdminRecord() &&
+        getAdminRole() in ['site_admin', 'super_admin']
+      );
+    }
+
+    function isGodownAdmin() {
+      return isBootstrappedAdmin() || (
+        hasAdminRecord() &&
+        getAdminRole() in ['godown_admin', 'super_admin']
+      );
+    }
+
+    function isAnyAdmin() {
+      return isBootstrappedAdmin() || hasAdminRecord();
+    }
+
+    // Validation Blueprints (Pillar 2: Anti-Update-Gap)
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'sku', 'nameBn', 'brand', 'category', 'compatibleBikes',
+          'price', 'stock', 'lowStockThreshold', 'warrantyBn',
+          'originBn', 'descriptionBn', 'isActive', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'sku', 'nameBn', 'brand', 'category', 'compatibleBikes',
+          'price', 'originalPrice', 'stock', 'godownStock',
+          'lowStockThreshold', 'godownLowStockThreshold', 'rackLocation',
+          'warrantyBn', 'originBn', 'descriptionBn', 'imageUrl',
+          'svgVariant', 'isActive', 'updatedAt'
+        ]) &&
+        data.sku is string && data.sku.size() >= 3 && data.sku.size() <= 32 && data.sku.matches('^[A-Z0-9\\-]+$') &&
+        data.nameBn is string && data.nameBn.size() >= 3 && data.nameBn.size() <= 140 &&
+        data.brand is string && data.brand.size() >= 2 && data.brand.size() <= 40 &&
+        data.category is string && data.category in ['engine', 'brake', 'chain', 'lighting', 'suspension', 'tire'] &&
+        data.compatibleBikes is list && data.compatibleBikes.size() >= 1 && data.compatibleBikes.size() <= 8 &&
+        data.compatibleBikes[0] is string && data.compatibleBikes[0].size() >= 2 && data.compatibleBikes[0].size() <= 60 &&
+        data.price is number && data.price > 0 && data.price <= 500000 &&
+        (!('originalPrice' in data) || (data.originalPrice is number && data.originalPrice >= data.price && data.originalPrice <= 600000)) &&
+        data.stock is int && data.stock >= 0 && data.stock <= 100000 &&
+        (!('godownStock' in data) || (data.godownStock is int && data.godownStock >= 0 && data.godownStock <= 500000)) &&
+        data.lowStockThreshold is int && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 1000 &&
+        (!('godownLowStockThreshold' in data) || (data.godownLowStockThreshold is int && data.godownLowStockThreshold >= 0 && data.godownLowStockThreshold <= 5000)) &&
+        (!('rackLocation' in data) || (data.rackLocation is string && data.rackLocation.size() <= 40)) &&
+        data.warrantyBn is string && data.warrantyBn.size() >= 2 && data.warrantyBn.size() <= 80 &&
+        data.originBn is string && data.originBn.size() >= 2 && data.originBn.size() <= 60 &&
+        data.descriptionBn is string && data.descriptionBn.size() >= 10 && data.descriptionBn.size() <= 1000 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 300)) &&
+        (!('svgVariant' in data) || (data.svgVariant is string && data.svgVariant.size() <= 40)) &&
+        data.isActive is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isBalancedGodownToShopTransfer() {
+      return ('godownStock' in existing()) &&
+        ('godownStock' in incoming()) &&
+        incoming().stock > existing().stock &&
+        incoming().godownStock < existing().godownStock &&
+        (incoming().stock - existing().stock) == (existing().godownStock - incoming().godownStock);
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'productId', 'userId', 'userName', 'bikeModel',
+          'rating', 'comment', 'verifiedPurchase', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'productId', 'userId', 'userName', 'bikeModel',
+          'rating', 'comment', 'verifiedPurchase', 'createdAt'
+        ]) &&
+        isValidId(data.productId) &&
+        data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+        data.userName is string && data.userName.size() >= 2 && data.userName.size() <= 60 &&
+        data.bikeModel is string && data.bikeModel.size() >= 2 && data.bikeModel.size() <= 60 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 600 &&
+        data.verifiedPurchase is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderNumber', 'userId', 'customerName', 'phone', 'district',
+          'address', 'deliveryType', 'paymentMethod', 'paymentStatus',
+          'paymentRef', 'subtotal', 'shippingFee', 'totalAmount',
+          'status', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'userId', 'customerName', 'phone', 'district',
+          'address', 'deliveryType', 'paymentMethod', 'paymentStatus',
+          'paymentRef', 'subtotal', 'shippingFee', 'totalAmount',
+          'status', 'items', 'createdAt', 'updatedAt'
+        ]) &&
+        data.orderNumber is string && data.orderNumber.size() >= 6 && data.orderNumber.size() <= 24 && data.orderNumber.matches('^GG-[0-9]{4}-[0-9]{4}$') &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 11 && data.phone.size() <= 15 && data.phone.matches('^01[3-9][0-9]{8}$') &&
+        data.district is string && data.district.size() >= 2 && data.district.size() <= 50 &&
+        data.address is string && data.address.size() >= 6 && data.address.size() <= 250 &&
+        data.deliveryType is string && data.deliveryType in ['express', 'standard'] &&
+        data.paymentMethod is string && data.paymentMethod in ['bkash', 'nagad', 'rocket', 'card', 'cod'] &&
+        data.paymentStatus is string && data.paymentStatus in ['paid', 'cod_pending', 'refunded'] &&
+        data.paymentRef is string && data.paymentRef.size() >= 4 && data.paymentRef.size() <= 64 &&
+        data.subtotal is number && data.subtotal > 0 && data.subtotal <= 5000000 &&
+        data.shippingFee is number && data.shippingFee >= 0 && data.shippingFee <= 2000 &&
+        data.totalAmount is number && data.totalAmount == data.subtotal + data.shippingFee &&
+        data.status is string && data.status in ['confirmed', 'packing', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'] &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 20 &&
+        data.items[0] is map &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSupportChat(data) {
+      return data.keys().hasAll([
+          'userId', 'customerName', 'topic', 'status',
+          'lastMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'customerName', 'topic', 'orderNumber',
+          'status', 'lastMessage', 'createdAt', 'updatedAt'
+        ]) &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 120 &&
+        (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() <= 24)) &&
+        data.status is string && data.status in ['open', 'resolved'] &&
+        data.lastMessage is string && data.lastMessage.size() >= 1 && data.lastMessage.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, chatId) {
+      return data.keys().hasAll([
+          'chatId', 'senderId', 'senderRole', 'senderName', 'text', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'chatId', 'senderId', 'senderRole', 'senderName', 'text', 'createdAt'
+        ]) &&
+        data.chatId is string && data.chatId == chatId && isValidId(data.chatId) &&
+        data.senderId is string && data.senderId == request.auth.uid && data.senderId.size() <= 128 &&
+        data.senderRole is string && data.senderRole in ['customer', 'seller'] &&
+        data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['displayName', 'email', 'phone', 'district', 'address', 'bikeModel', 'createdAt', 'updatedAt']) &&
+        data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 15)) &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 50)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
+        (!('bikeModel' in data) || (data.bikeModel is string && data.bikeModel.size() <= 60)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['email', 'role', 'grantedAt']) &&
+        data.keys().hasOnly(['email', 'role', 'displayName', 'grantedAt']) &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.role is string && data.role in ['site_admin', 'godown_admin', 'super_admin'] &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80)) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidWishlistItem(data) {
+      return data.keys().hasAll(['userId', 'productId', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'productId', 'createdAt']) &&
+        data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+        isValidId(data.productId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStockTransfer(data) {
+      return data.keys().hasAll([
+          'productId', 'sku', 'productNameBn', 'type', 'quantity',
+          'previousShopStock', 'newShopStock', 'previousGodownStock',
+          'newGodownStock', 'performedBy', 'performedByName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'productId', 'sku', 'productNameBn', 'type', 'quantity',
+          'previousShopStock', 'newShopStock', 'previousGodownStock',
+          'newGodownStock', 'note', 'performedBy', 'performedByName', 'createdAt'
+        ]) &&
+        isValidId(data.productId) &&
+        data.sku is string && data.sku.size() >= 3 && data.sku.size() <= 32 && data.sku.matches('^[A-Z0-9\\-]+$') &&
+        data.productNameBn is string && data.productNameBn.size() >= 3 && data.productNameBn.size() <= 140 &&
+        data.type is string && data.type in ['godown_to_shop', 'godown_restock', 'shop_adjustment'] &&
+        data.quantity is int && data.quantity >= 1 && data.quantity <= 100000 &&
+        data.previousShopStock is int && data.previousShopStock >= 0 && data.previousShopStock <= 100000 &&
+        data.newShopStock is int && data.newShopStock >= 0 && data.newShopStock <= 100000 &&
+        data.previousGodownStock is int && data.previousGodownStock >= 0 && data.previousGodownStock <= 500000 &&
+        data.newGodownStock is int && data.newGodownStock >= 0 && data.newGodownStock <= 500000 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        data.performedBy is string && data.performedBy == request.auth.uid && data.performedBy.size() <= 128 &&
+        data.performedByName is string && data.performedByName.size() >= 2 && data.performedByName.size() <= 80 &&
+        data.createdAt is timestamp;
+    }
+
+    // 1. Products Catalog (Public Read, Tiered Site Admin & Godown Admin Write)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if resource.data.isActive == true || isBootstrappedAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isSiteAdmin();
+      allow update: if isVerifiedUser() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().sku == existing().sku &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Site Admin updates shop catalog, pricing, and shop stock
+          (isSiteAdmin() &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'nameBn', 'brand', 'category', 'compatibleBikes', 'price',
+             'originalPrice', 'stock', 'lowStockThreshold', 'warrantyBn',
+             'originBn', 'descriptionBn', 'imageUrl', 'svgVariant', 'isActive', 'updatedAt'
+           ])) ||
+          // Tier 2: Godown Admin updates godown reserve stock, threshold, and rack location
+          (isGodownAdmin() &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'godownStock', 'godownLowStockThreshold', 'rackLocation', 'updatedAt'
+           ])) ||
+          // Tier 3: Godown Admin performs mathematically balanced Godown -> Shop transfer
+          (isGodownAdmin() &&
+           isBalancedGodownToShopTransfer() &&
+           incoming().diff(existing()).affectedKeys().hasOnly([
+             'stock', 'godownStock', 'updatedAt'
+           ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(productId) && isSiteAdmin();
+    }
+
+    // 2. Product Reviews (Public Read, Verified Owner Create/Delete)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if resource.data.rating >= 1 && resource.data.rating <= 5;
+      allow create: if isVerifiedUser() &&
+        isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update: if false;
+      allow delete: if isVerifiedUser() &&
+        isValidId(reviewId) &&
+        (existing().userId == request.auth.uid || isSiteAdmin());
+    }
+
+    // 3. Orders (Strict PII Isolation + Terminal State Locking + Site Admin Management)
+    match /orders/{orderId} {
+      allow get: if isSignedIn() &&
+        isValidId(orderId) &&
+        (existing().userId == request.auth.uid || isSiteAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'confirmed' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Tier 1: Site Admin can update order status or payment status
+          (isSiteAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'updatedAt'])) ||
+          // Tier 2: Order owner can only cancel while order is still in confirmed state (terminal states locked)
+          (existing().userId == request.auth.uid &&
+           existing().status == 'confirmed' &&
+           incoming().status == 'cancelled' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // 4. Support Chats & Messages (Master Gate Pattern)
+    match /supportChats/{chatId} {
+      allow get: if isSignedIn() &&
+        isValidId(chatId) &&
+        (existing().userId == request.auth.uid || isSiteAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(chatId) &&
+        isValidSupportChat(incoming()) &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(chatId) &&
+        isValidSupportChat(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isSiteAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessage', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid &&
+           existing().status == 'open' &&
+           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'updatedAt']))
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+          isValidId(chatId) &&
+          isValidId(messageId) &&
+          exists(/databases/$(database)/documents/supportChats/$(chatId)) &&
+          (get(/databases/$(database)/documents/supportChats/$(chatId)).data.userId == request.auth.uid || isSiteAdmin());
+        allow list: if isSignedIn() &&
+          (resource.data.senderId == request.auth.uid ||
+           resource.data.chatId == request.auth.uid ||
+           isBootstrappedAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(chatId) &&
+          isValidId(messageId) &&
+          isValidChatMessage(incoming(), chatId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/supportChats/$(chatId)) && (
+            (incoming().senderRole == 'customer' &&
+             get(/databases/$(database)/documents/supportChats/$(chatId)).data.userId == request.auth.uid) ||
+            (incoming().senderRole == 'seller' && isSiteAdmin())
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    // 5. User Delivery Profiles (Strict Owner PII Isolation, No RBAC Fields)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (userId == request.auth.uid || isSiteAdmin());
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserProfile(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'phone', 'district', 'address', 'bikeModel', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 6. Trusted Admins Allowlist (Site Admin & Godown Admin Roles)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (adminUid == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isBootstrappedAdmin();
+      allow create, update: if isBootstrappedAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRole(incoming()) &&
+        incoming().grantedAt == request.time;
+      allow delete: if isBootstrappedAdmin() && isValidId(adminUid);
+    }
+
+    // 7. Customer Wishlists (Strict Owner Isolation, Composite Key Guard)
+    match /wishlists/{wishlistItemId} {
+      allow get: if isSignedIn() &&
+        isValidId(wishlistItemId) &&
+        (existing().userId == request.auth.uid || isSiteAdmin());
+      allow list: if isSignedIn() &&
+        (resource.data.userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(wishlistItemId) &&
+        isValidWishlistItem(incoming()) &&
+        wishlistItemId == request.auth.uid + '_' + incoming().productId &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() &&
+        isValidId(wishlistItemId) &&
+        (existing().userId == request.auth.uid || isSiteAdmin());
+    }
+
+    // 8. Stock Transfers & Warehouse Movement Ledger (Append-Only Admin Audit Log)
+    match /stockTransfers/{transferId} {
+      allow get: if isSignedIn() && isValidId(transferId) && isAnyAdmin();
+      allow list: if isSignedIn() && (
+        isBootstrappedAdmin() ||
+        resource.data.performedBy == request.auth.uid
+      );
+      allow create: if isVerifiedUser() &&
+        isValidId(transferId) &&
+        isValidStockTransfer(incoming()) &&
+        incoming().createdAt == request.time &&
+        isAnyAdmin() &&
+        exists(/databases/$(database)/documents/products/$(incoming().productId));
+      allow update, delete: if false;
+    }
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "A motorcycle spare part or accessory listed in the catalog with dual shop and godown inventory controls.",
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "nameBn": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "brand": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "category": { "type": "string", "enum": ["engine", "brake", "chain", "lighting", "suspension", "tire"] },
+        "compatibleBikes": { "type": "array", "description": "Up to 8 compatible motorcycle models" },
+        "price": { "type": "number" },
+        "originalPrice": { "type": "number" },
+        "stock": { "type": "integer", "description": "Shop (retail) available stock quantity" },
+        "godownStock": { "type": "integer", "description": "Godown (warehouse) reserve stock quantity" },
+        "lowStockThreshold": { "type": "integer" },
+        "godownLowStockThreshold": { "type": "integer" },
+        "rackLocation": { "type": "string", "maxLength": 40 },
+        "warrantyBn": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "originBn": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "descriptionBn": { "type": "string", "minLength": 10, "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 300 },
+        "svgVariant": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["sku", "nameBn", "brand", "category", "compatibleBikes", "price", "stock", "lowStockThreshold", "warrantyBn", "originBn", "descriptionBn", "isActive", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Verified customer review and rating for a specific motorcycle part.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "bikeModel": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "verifiedPurchase": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "userId", "userName", "bikeModel", "rating", "comment", "verifiedPurchase", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order containing delivery PII, payment status, items, and fulfillment status.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^GG-[0-9]{4}-[0-9]{4}$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "minLength": 11, "maxLength": 15, "pattern": "^01[3-9][0-9]{8}$" },
+        "district": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "address": { "type": "string", "minLength": 6, "maxLength": 250 },
+        "deliveryType": { "type": "string", "enum": ["express", "standard"] },
+        "paymentMethod": { "type": "string", "enum": ["bkash", "nagad", "rocket", "card", "cod"] },
+        "paymentStatus": { "type": "string", "enum": ["paid", "cod_pending", "refunded"] },
+        "paymentRef": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "subtotal": { "type": "number" },
+        "shippingFee": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["confirmed", "packing", "shipped", "out_for_delivery", "delivered", "cancelled"] },
+        "items": { "type": "array", "description": "Up to 20 ordered line items" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "userId", "customerName", "phone", "district", "address", "deliveryType", "paymentMethod", "paymentStatus", "paymentRef", "subtotal", "shippingFee", "totalAmount", "status", "items", "createdAt", "updatedAt"]
+    },
+    "SupportChat": {
+      "title": "SupportChat",
+      "description": "In-app customer support conversation thread.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "orderNumber": { "type": "string", "maxLength": 24 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "lastMessage": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "customerName", "topic", "status", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a customer support chat thread.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderRole": { "type": "string", "enum": ["customer", "seller"] },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["chatId", "senderId", "senderRole", "senderName", "text", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private registered customer delivery profile isolated strictly to the account owner and verified site admins.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 15 },
+        "district": { "type": "string", "maxLength": 50 },
+        "address": { "type": "string", "maxLength": 250 },
+        "bikeModel": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "createdAt", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted allowlist record assigning Site Admin, Godown Admin, or Super Admin roles.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["site_admin", "godown_admin", "super_admin"] },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "role", "grantedAt"]
+    },
+    "WishlistItem": {
+      "title": "WishlistItem",
+      "description": "A motorcycle part saved for later by a logged-in customer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "productId", "createdAt"]
+    },
+    "StockTransfer": {
+      "title": "StockTransfer",
+      "description": "Immutable inventory movement ledger recording godown restocks, godown-to-shop transfers, and shop stock adjustments.",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sku": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[A-Z0-9\\-]+$" },
+        "productNameBn": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["godown_to_shop", "godown_restock", "shop_adjustment"] },
+        "quantity": { "type": "integer" },
+        "previousShopStock": { "type": "integer" },
+        "newShopStock": { "type": "integer" },
+        "previousGodownStock": { "type": "integer" },
+        "newGodownStock": { "type": "integer" },
+        "note": { "type": "string", "maxLength": 200 },
+        "performedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "performedByName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "sku", "productNameBn", "type", "quantity", "previousShopStock", "newShopStock", "previousGodownStock", "newGodownStock", "performedBy", "performedByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable motorcycle parts catalog with separate shop stock and godown stock governed by Site Admin and Godown Admin RBAC."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Publicly readable product reviews; verified users may create and delete only their own reviews."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Private customer orders containing delivery PII; readable and writable only by the order owner or verified Site Admins."
+    },
+    "/supportChats/{chatId}": {
+      "schema": { "$ref": "#/entities/SupportChat" },
+      "description": "Customer support threads isolated to the thread owner and verified Site Admins."
+    },
+    "/supportChats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Support chat messages gated by parent supportChat ownership or verified Site Admin privilege."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private registered customer delivery profiles isolated to the owner or verified Site Admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-trusted role allowlist (site_admin, godown_admin, super_admin) managed exclusively by the bootstrapped store owner."
+    },
+    "/wishlists/{wishlistItemId}": {
+      "schema": { "$ref": "#/entities/WishlistItem" },
+      "description": "Saved wishlist items isolated strictly to the authenticated owner."
+    },
+    "/stockTransfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StockTransfer" },
+      "description": "Immutable stock movement and godown-to-shop transfer log restricted to verified Site Admins and Godown Admins."
+    }
+  }
+}
