@@ -167,10 +167,13 @@ test('wishlist helpers construct composite IDs, toggle items, and return active 
   assert.equal(savedProducts[1].id, 'part-brake-rotor');
 });
 
-test('URL route parsing resolves separate site-admin, godown-admin, and account paths', () => {
+test('URL route parsing resolves separate site-admin, godown-admin, account, and hash fallback paths', () => {
   assert.equal(parseRouteFromPathname('/site-admin'), 'site_admin');
   assert.equal(parseRouteFromPathname('/site-admin/'), 'site_admin');
+  assert.equal(parseRouteFromPathname('/site-admin/orders'), 'site_admin');
+  assert.equal(parseRouteFromPathname('/', '#/site-admin'), 'site_admin');
   assert.equal(parseRouteFromPathname('/godown-admin'), 'godown_admin');
+  assert.equal(parseRouteFromPathname('/', '#/godown-admin'), 'godown_admin');
   assert.equal(parseRouteFromPathname('/account'), 'account');
   assert.equal(parseRouteFromPathname('/register'), 'account');
   assert.equal(parseRouteFromPathname('/wishlist'), 'wishlist');

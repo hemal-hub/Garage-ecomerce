@@ -99,7 +99,7 @@ function mapFirebaseAuthErrorBn(code?: string): string {
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>(() =>
-    parseRouteFromPathname(window.location.pathname)
+    parseRouteFromPathname(window.location.pathname, window.location.hash)
   );
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -167,13 +167,19 @@ export default function App() {
     }
   }, []);
 
-  // Sync browser back/forward URL navigation
+  // Sync browser back/forward and hash URL navigation
   useEffect(() => {
-    const handlePopState = () => {
-      setActiveView(parseRouteFromPathname(window.location.pathname));
+    const handleLocationChange = () => {
+      setActiveView(
+        parseRouteFromPathname(window.location.pathname, window.location.hash)
+      );
     };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('popstate', handleLocationChange);
+    window.addEventListener('hashchange', handleLocationChange);
+    return () => {
+      window.removeEventListener('popstate', handleLocationChange);
+      window.removeEventListener('hashchange', handleLocationChange);
+    };
   }, []);
 
   const showToast = (msg: string) => {

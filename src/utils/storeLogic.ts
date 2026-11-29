@@ -403,16 +403,53 @@ export const TRANSFER_TYPE_LABELS: Record<StockTransferType, string> = {
   shop_adjustment: 'দোকানের স্টক সমন্বয়',
 };
 
-export function parseRouteFromPathname(pathname: string): AppView {
-  const clean = pathname.trim().toLowerCase().replace(/\/+$/, '') || '/';
-  if (clean === '/site-admin' || clean === '/seller') return 'site_admin';
-  if (clean === '/godown-admin') return 'godown_admin';
-  if (clean === '/account' || clean === '/register' || clean === '/login') {
-    return 'account';
+export function parseRouteFromPathname(pathname: string, hash = ''): AppView {
+  const resolveSegment = (raw: string): AppView | null => {
+    const normalized = raw
+      .trim()
+      .toLowerCase()
+      .replace(/^#/, '')
+      .replace(/\/+$/, '');
+    const withLeadingSlash = normalized.startsWith('/')
+      ? normalized
+      : normalized
+        ? `/${normalized}`
+        : '/';
+
+    if (
+      withLeadingSlash === '/site-admin' ||
+      withLeadingSlash.startsWith('/site-admin/') ||
+      withLeadingSlash === '/seller'
+    ) {
+      return 'site_admin';
+    }
+    if (
+      withLeadingSlash === '/godown-admin' ||
+      withLeadingSlash.startsWith('/godown-admin/')
+    ) {
+      return 'godown_admin';
+    }
+    if (
+      withLeadingSlash === '/account' ||
+      withLeadingSlash === '/register' ||
+      withLeadingSlash === '/login'
+    ) {
+      return 'account';
+    }
+    if (withLeadingSlash === '/wishlist') return 'wishlist';
+    if (withLeadingSlash === '/track') return 'track';
+    if (withLeadingSlash === '/chat') return 'chat';
+    return null;
+  };
+
+  const fromPath = resolveSegment(pathname);
+  if (fromPath) return fromPath;
+
+  if (hash) {
+    const fromHash = resolveSegment(hash);
+    if (fromHash) return fromHash;
   }
-  if (clean === '/wishlist') return 'wishlist';
-  if (clean === '/track') return 'track';
-  if (clean === '/chat') return 'chat';
+
   return 'shop';
 }
 
